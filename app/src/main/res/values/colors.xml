@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="telehealth_green">#16A34A</color>
+    <color name="telehealth_green_dark">#0F7A36</color>
+    <color name="telehealth_mint">#ECFDF5</color>
+    <color name="telehealth_white">#FFFFFF</color>
+    <color name="telehealth_charcoal">#111827</color>
+    <color name="telehealth_icon_bg">#0A9246</color>
+</resources>

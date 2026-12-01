@@ -1,0 +1,259 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated TeleHealth user profile with role and consent settings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user." },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["patient", "doctor"] },
+        "doctorVerified": { "type": "boolean" },
+        "specialty": { "type": "string" },
+        "licenseNumber": { "type": "string" },
+        "phone": { "type": "string" },
+        "dateOfBirth": { "type": "string" },
+        "bloodType": { "type": "string" },
+        "allergies": { "type": "string" },
+        "notificationsEnabled": { "type": "boolean" },
+        "geofencingEnabled": { "type": "boolean" },
+        "fcmToken": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "displayName", "role", "doctorVerified", "notificationsEnabled", "geofencingEnabled", "createdAt", "updatedAt"]
+    },
+    "Doctor": {
+      "title": "Doctor",
+      "description": "Clinician directory entry (verified clinicians or clearly marked demonstration profiles).",
+      "type": "object",
+      "properties": {
+        "doctorId": { "type": "string" },
+        "userId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "specialty": { "type": "string" },
+        "bio": { "type": "string" },
+        "clinicId": { "type": "string" },
+        "clinicName": { "type": "string" },
+        "yearsExperience": { "type": "integer" },
+        "consultationFeeUsd": { "type": "number" },
+        "availableSlots": { "type": "array" },
+        "verified": { "type": "boolean" },
+        "demoData": { "type": "boolean" },
+        "rating": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["doctorId", "userId", "fullName", "specialty", "bio", "clinicId", "clinicName", "yearsExperience", "consultationFeeUsd", "availableSlots", "verified", "demoData", "rating", "createdAt", "updatedAt"]
+    },
+    "Clinic": {
+      "title": "Clinic",
+      "description": "Healthcare facility (clinic, hospital, or pharmacy) for locator and geofencing.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "facilityType": { "type": "string", "enum": ["clinic", "hospital", "pharmacy"] },
+        "address": { "type": "string" },
+        "phone": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "hours": { "type": "string" },
+        "geofenceRadiusMeters": { "type": "integer" },
+        "demoData": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "facilityType", "address", "phone", "latitude", "longitude", "hours", "geofenceRadiusMeters", "demoData", "createdAt", "updatedAt"]
+    },
+    "DoctorSlot": {
+      "title": "DoctorSlot",
+      "description": "Atomic slot lock preventing concurrent double-booking for a doctor and time slot.",
+      "type": "object",
+      "properties": {
+        "doctorId": { "type": "string" },
+        "slotIso": { "type": "string" },
+        "appointmentId": { "type": "string" },
+        "patientId": { "type": "string" },
+        "status": { "type": "string", "enum": ["booked", "released"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["doctorId", "slotIso", "appointmentId", "patientId", "status", "createdAt", "updatedAt"]
+    },
+    "Appointment": {
+      "title": "Appointment",
+      "description": "Patient-doctor consultation appointment.",
+      "type": "object",
+      "properties": {
+        "patientId": { "type": "string" },
+        "patientName": { "type": "string" },
+        "doctorId": { "type": "string" },
+        "doctorUserId": { "type": "string" },
+        "doctorName": { "type": "string" },
+        "specialty": { "type": "string" },
+        "slotIso": { "type": "string" },
+        "slotKey": { "type": "string" },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["scheduled", "in_progress", "completed", "cancelled"] },
+        "meetingRoomId": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "demoConsultation": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["patientId", "patientName", "doctorId", "doctorUserId", "doctorName", "specialty", "slotIso", "slotKey", "reason", "status", "meetingRoomId", "participantUids", "demoConsultation", "createdAt", "updatedAt"]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "Doctor-patient conversation thread restricted to authorized participants.",
+      "type": "object",
+      "properties": {
+        "appointmentId": { "type": "string" },
+        "patientId": { "type": "string" },
+        "doctorId": { "type": "string" },
+        "doctorName": { "type": "string" },
+        "patientName": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "lastMessage": { "type": "string" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["patientId", "doctorId", "doctorName", "patientName", "participantUids", "lastMessage", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual message inside a TeleHealth chat thread.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "body": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "senderId", "senderName", "participantUids", "body", "createdAt"]
+    },
+    "HealthRecord": {
+      "title": "HealthRecord",
+      "description": "Private patient medical record or uploaded document metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "recordType": { "type": "string", "enum": ["lab_result", "prescription", "visit_summary", "imaging", "uploaded_document"] },
+        "providerName": { "type": "string" },
+        "source": { "type": "string" },
+        "summary": { "type": "string" },
+        "recordedDate": { "type": "string" },
+        "attachmentUri": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "recordType", "providerName", "source", "summary", "recordedDate", "createdAt", "updatedAt"]
+    },
+    "VitalReading": {
+      "title": "VitalReading",
+      "description": "Heart rate or blood pressure measurement from manual entry or Health Connect.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "vitalType": { "type": "string", "enum": ["heart_rate", "blood_pressure"] },
+        "heartRateBpm": { "type": "integer" },
+        "systolicMmHg": { "type": "integer" },
+        "diastolicMmHg": { "type": "integer" },
+        "source": { "type": "string" },
+        "measuredAtMillis": { "type": "integer" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "vitalType", "source", "measuredAtMillis", "createdAt", "updatedAt"]
+    },
+    "Medication": {
+      "title": "Medication",
+      "description": "Medication reminder schedule and adherence tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "dosage": { "type": "string" },
+        "frequency": { "type": "string" },
+        "reminderHour": { "type": "integer" },
+        "reminderMinute": { "type": "integer" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "active": { "type": "boolean" },
+        "instructions": { "type": "string" },
+        "lastTakenAtMillis": { "type": "integer" },
+        "adherenceCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "dosage", "frequency", "reminderHour", "reminderMinute", "startDate", "active", "adherenceCount", "createdAt", "updatedAt"]
+    },
+    "EmergencyContact": {
+      "title": "EmergencyContact",
+      "description": "User's private emergency contact for SOS SMS alerts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "relationship": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "primaryContact": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "relationship", "phoneNumber", "primaryContact", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles isolated by UID."
+    },
+    "/doctors/{doctorId}": {
+      "schema": { "$ref": "#/entities/Doctor" },
+      "description": "Doctor directory."
+    },
+    "/clinics/{clinicId}": {
+      "schema": { "$ref": "#/entities/Clinic" },
+      "description": "Seeded clinics, hospitals, and pharmacies."
+    },
+    "/doctor_slots/{slotKey}": {
+      "schema": { "$ref": "#/entities/DoctorSlot" },
+      "description": "Atomic appointment slot locks."
+    },
+    "/appointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/Appointment" },
+      "description": "Patient-doctor consultations."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "Authorized doctor-patient chat threads."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages inside an authorized chat thread."
+    },
+    "/health_records/{recordId}": {
+      "schema": { "$ref": "#/entities/HealthRecord" },
+      "description": "Private medical records."
+    },
+    "/vitals/{vitalId}": {
+      "schema": { "$ref": "#/entities/VitalReading" },
+      "description": "Private heart rate and blood pressure readings."
+    },
+    "/medications/{medicationId}": {
+      "schema": { "$ref": "#/entities/Medication" },
+      "description": "Private medication schedules and adherence logs."
+    },
+    "/emergency_contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/EmergencyContact" },
+      "description": "Private emergency contacts for SOS SMS."
+    }
+  }
+}

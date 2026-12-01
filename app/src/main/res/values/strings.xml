@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">TeleHealth</string>
+    <string name="brand_tagline">Connected care, vitals, and clinical support</string>
+    <string name="health_connect_rationale">TeleHealth requests read-only access to Heart Rate and Blood Pressure records in Health Connect so you can review verified vitals trends alongside your clinical consultations.</string>
+    <string name="medical_disclaimer_symptom">This symptom assessment provides structured guidance only and does not diagnose medical conditions or replace a qualified healthcare professional.</string>
+    <string name="sos_disclaimer">Emergency SOS notifies your saved emergency contacts via SMS and does not automatically call local emergency services (such as 911/112). Dial emergency services directly in life-threatening situations.</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_care">Care</string>
+    <string name="nav_vitals">Vitals</string>
+    <string name="nav_locator">Locator</string>
+    <string name="nav_profile">Profile</string>
+</resources>

@@ -1,0 +1,16 @@
+{
+  "name": "telehealth-functions",
+  "description": "Firebase Cloud Functions for TeleHealth push notifications and demo seeding",
+  "version": "1.0.0",
+  "main": "index.js",
+  "engines": {
+    "node": "20"
+  },
+  "scripts": {
+    "seed": "node seed.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.1",
+    "firebase-functions": "^6.1.1"
+  }
+}

@@ -1,0 +1,515 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // 1. User Profiles
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.role in ['patient', 'doctor'] &&
+             data.doctorVerified is bool &&
+             data.notificationsEnabled is bool &&
+             data.geofencingEnabled is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             (!('specialty' in data) || (data.specialty is string && data.specialty.size() <= 80)) &&
+             (!('licenseNumber' in data) || (data.licenseNumber is string && data.licenseNumber.size() <= 60)) &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+             (!('dateOfBirth' in data) || (data.dateOfBirth is string && data.dateOfBirth.size() <= 20)) &&
+             (!('bloodType' in data) || (data.bloodType is string && data.bloodType.size() <= 10)) &&
+             (!('allergies' in data) || (data.allergies is string && data.allergies.size() <= 300)) &&
+             (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 512));
+    }
+
+    match /users/{userId} {
+      allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().doctorVerified == false &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'role', 'doctorVerified',
+                         'notificationsEnabled', 'geofencingEnabled', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'email', 'role', 'doctorVerified',
+                         'specialty', 'licenseNumber', 'phone', 'dateOfBirth',
+                         'bloodType', 'allergies', 'notificationsEnabled',
+                         'geofencingEnabled', 'fcmToken', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().role == existing().role &&
+                       incoming().doctorVerified == existing().doctorVerified &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'email', 'specialty', 'licenseNumber',
+                         'phone', 'dateOfBirth', 'bloodType', 'allergies',
+                         'notificationsEnabled', 'geofencingEnabled', 'fcmToken', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 2. Doctors Directory (non-PII directory; client cannot self-verify or create demo profiles)
+    function isValidDoctor(data) {
+      return data.doctorId is string && data.doctorId.size() >= 1 && data.doctorId.size() <= 128 &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
+             data.specialty is string && data.specialty.size() >= 2 && data.specialty.size() <= 80 &&
+             data.bio is string && data.bio.size() <= 500 &&
+             data.clinicId is string && data.clinicId.size() >= 1 && data.clinicId.size() <= 128 &&
+             data.clinicName is string && data.clinicName.size() >= 1 && data.clinicName.size() <= 120 &&
+             data.yearsExperience is int && data.yearsExperience >= 0 && data.yearsExperience <= 80 &&
+             data.consultationFeeUsd is number && data.consultationFeeUsd >= 0 && data.consultationFeeUsd <= 5000 &&
+             data.availableSlots is list && data.availableSlots.size() <= 20 &&
+             (data.availableSlots.size() == 0 || data.availableSlots[0] is string) &&
+             data.verified is bool &&
+             data.demoData is bool &&
+             data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /doctors/{doctorId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+                       isValidId(doctorId) &&
+                       incoming().doctorId == doctorId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().verified == false &&
+                       incoming().demoData == false &&
+                       incoming().keys().hasAll([
+                         'doctorId', 'userId', 'fullName', 'specialty', 'bio',
+                         'clinicId', 'clinicName', 'yearsExperience', 'consultationFeeUsd',
+                         'availableSlots', 'verified', 'demoData', 'rating', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'doctorId', 'userId', 'fullName', 'specialty', 'bio',
+                         'clinicId', 'clinicName', 'yearsExperience', 'consultationFeeUsd',
+                         'availableSlots', 'verified', 'demoData', 'rating', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidDoctor(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(doctorId) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().doctorId == existing().doctorId &&
+                       incoming().userId == existing().userId &&
+                       incoming().verified == existing().verified &&
+                       incoming().demoData == existing().demoData &&
+                       incoming().rating == existing().rating &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidDoctor(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'fullName', 'specialty', 'bio', 'clinicId', 'clinicName',
+                         'yearsExperience', 'consultationFeeUsd', 'availableSlots', 'updatedAt'
+                       ]);
+
+      allow delete: if false;
+    }
+
+    // 3. Clinics / Facilities (read-only directory seeded by Admin SDK)
+    match /clinics/{clinicId} {
+      allow get, list: if isSignedIn();
+      allow write: if false;
+    }
+
+    // 4. Doctor Slot Locks (prevents concurrent double-booking)
+    function isValidDoctorSlot(data) {
+      return data.doctorId is string && data.doctorId.size() >= 1 && data.doctorId.size() <= 128 &&
+             data.slotIso is string && data.slotIso.size() >= 8 && data.slotIso.size() <= 40 &&
+             data.appointmentId is string && data.appointmentId.size() >= 1 && data.appointmentId.size() <= 128 &&
+             data.patientId is string && data.patientId.size() >= 1 && data.patientId.size() <= 128 &&
+             data.status in ['booked', 'released'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /doctor_slots/{slotKey} {
+      allow get: if isSignedIn() && isValidId(slotKey);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(slotKey) &&
+                       incoming().patientId == request.auth.uid &&
+                       incoming().status == 'booked' &&
+                       incoming().keys().hasAll([
+                         'doctorId', 'slotIso', 'appointmentId', 'patientId', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'doctorId', 'slotIso', 'appointmentId', 'patientId', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidDoctorSlot(incoming()) &&
+                       existsAfter(/databases/$(database)/documents/appointments/$(incoming().appointmentId));
+
+      allow update: if isSignedIn() &&
+                       isValidId(slotKey) &&
+                       incoming().doctorId == existing().doctorId &&
+                       incoming().slotIso == existing().slotIso &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidDoctorSlot(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['patientId', 'appointmentId', 'status', 'updatedAt']) &&
+                       (
+                         (existing().patientId == request.auth.uid && incoming().status == 'released') ||
+                         (existing().status == 'released' && incoming().status == 'booked' && incoming().patientId == request.auth.uid &&
+                           existsAfter(/databases/$(database)/documents/appointments/$(incoming().appointmentId)))
+                       );
+
+      allow delete: if false;
+    }
+
+    // 5. Appointments
+    function isValidAppointment(data) {
+      return data.patientId is string && data.patientId.size() >= 1 && data.patientId.size() <= 128 &&
+             data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 80 &&
+             data.doctorId is string && data.doctorId.size() >= 1 && data.doctorId.size() <= 128 &&
+             data.doctorUserId is string && data.doctorUserId.size() <= 128 &&
+             data.doctorName is string && data.doctorName.size() >= 1 && data.doctorName.size() <= 80 &&
+             data.specialty is string && data.specialty.size() >= 1 && data.specialty.size() <= 80 &&
+             data.slotIso is string && data.slotIso.size() >= 8 && data.slotIso.size() <= 40 &&
+             data.slotKey is string && data.slotKey.size() >= 8 && data.slotKey.size() <= 160 &&
+             data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 300 &&
+             data.status in ['scheduled', 'in_progress', 'completed', 'cancelled'] &&
+             data.meetingRoomId is string && data.meetingRoomId.size() >= 12 && data.meetingRoomId.size() <= 128 &&
+             data.participantUids is list && data.participantUids.size() >= 1 && data.participantUids.size() <= 2 &&
+             (data.participantUids[0] is string) &&
+             data.demoConsultation is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /appointments/{appointmentId} {
+      allow get, list: if isSignedIn() && (request.auth.uid in resource.data.participantUids);
+
+      allow create: if isSignedIn() &&
+                       isValidId(appointmentId) &&
+                       incoming().patientId == request.auth.uid &&
+                       (request.auth.uid in incoming().participantUids) &&
+                       incoming().status == 'scheduled' &&
+                       incoming().keys().hasAll([
+                         'patientId', 'patientName', 'doctorId', 'doctorUserId', 'doctorName',
+                         'specialty', 'slotIso', 'slotKey', 'reason', 'status',
+                         'meetingRoomId', 'participantUids', 'demoConsultation', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'patientId', 'patientName', 'doctorId', 'doctorUserId', 'doctorName',
+                         'specialty', 'slotIso', 'slotKey', 'reason', 'status',
+                         'meetingRoomId', 'participantUids', 'demoConsultation', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidAppointment(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(appointmentId) &&
+                       (request.auth.uid in existing().participantUids) &&
+                       existing().status != 'completed' &&
+                       existing().status != 'cancelled' &&
+                       incoming().patientId == existing().patientId &&
+                       incoming().doctorId == existing().doctorId &&
+                       incoming().doctorUserId == existing().doctorUserId &&
+                       incoming().slotIso == existing().slotIso &&
+                       incoming().slotKey == existing().slotKey &&
+                       incoming().meetingRoomId == existing().meetingRoomId &&
+                       incoming().participantUids == existing().participantUids &&
+                       incoming().demoConsultation == existing().demoConsultation &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidAppointment(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // 6. Chats & Messages
+    function isValidChatThread(data) {
+      return data.patientId is string && data.patientId.size() >= 1 && data.patientId.size() <= 128 &&
+             data.doctorId is string && data.doctorId.size() >= 1 && data.doctorId.size() <= 128 &&
+             data.doctorName is string && data.doctorName.size() >= 1 && data.doctorName.size() <= 80 &&
+             data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 80 &&
+             data.participantUids is list && data.participantUids.size() >= 1 && data.participantUids.size() <= 2 &&
+             (data.participantUids[0] is string) &&
+             data.lastMessage is string && data.lastMessage.size() <= 500 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             (!('appointmentId' in data) || (data.appointmentId is string && data.appointmentId.size() <= 128)) &&
+             (!('lastMessageAt' in data) || isValidTimestamp(data.lastMessageAt));
+    }
+
+    function isValidChatMessage(data) {
+      return data.chatId is string && data.chatId.size() >= 1 && data.chatId.size() <= 128 &&
+             data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
+             data.participantUids is list && data.participantUids.size() >= 1 && data.participantUids.size() <= 2 &&
+             (data.participantUids[0] is string) &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 1000 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    match /chats/{chatId} {
+      allow get, list: if isSignedIn() && (request.auth.uid in resource.data.participantUids);
+
+      allow create: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       incoming().patientId == request.auth.uid &&
+                       (request.auth.uid in incoming().participantUids) &&
+                       incoming().keys().hasAll([
+                         'patientId', 'doctorId', 'doctorName', 'patientName',
+                         'participantUids', 'lastMessage', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'appointmentId', 'patientId', 'doctorId', 'doctorName', 'patientName',
+                         'participantUids', 'lastMessage', 'lastMessageAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidChatThread(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       (request.auth.uid in existing().participantUids) &&
+                       incoming().patientId == existing().patientId &&
+                       incoming().doctorId == existing().doctorId &&
+                       incoming().participantUids == existing().participantUids &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidChatThread(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastMessageAt', 'updatedAt']);
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get, list: if isSignedIn() && (request.auth.uid in resource.data.participantUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(chatId) &&
+                         isValidId(messageId) &&
+                         incoming().chatId == chatId &&
+                         incoming().senderId == request.auth.uid &&
+                         (request.auth.uid in incoming().participantUids) &&
+                         incoming().keys().hasAll([
+                           'chatId', 'senderId', 'senderName', 'participantUids', 'body', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'chatId', 'senderId', 'senderName', 'participantUids', 'body', 'createdAt'
+                         ]) &&
+                         isValidChatMessage(incoming()) &&
+                         exists(/databases/$(database)/documents/chats/$(chatId)) &&
+                         (request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids);
+
+        allow update, delete: if false;
+      }
+    }
+
+    // 7. Medical Health Records
+    function isValidHealthRecord(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.recordType in ['lab_result', 'prescription', 'visit_summary', 'imaging', 'uploaded_document'] &&
+             data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 100 &&
+             data.source is string && data.source.size() >= 1 && data.source.size() <= 80 &&
+             data.summary is string && data.summary.size() <= 1000 &&
+             data.recordedDate is string && data.recordedDate.size() >= 4 && data.recordedDate.size() <= 30 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             (!('attachmentUri' in data) || (data.attachmentUri is string && data.attachmentUri.size() <= 500));
+    }
+
+    match /health_records/{recordId} {
+      allow get, list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(recordId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'recordType', 'providerName', 'source',
+                         'summary', 'recordedDate', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'recordType', 'providerName', 'source',
+                         'summary', 'recordedDate', 'attachmentUri', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidHealthRecord(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(recordId) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidHealthRecord(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'recordType', 'providerName', 'source',
+                         'summary', 'recordedDate', 'attachmentUri', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(recordId) && existing().userId == request.auth.uid;
+    }
+
+    // 8. Vitals
+    function isValidVitalReading(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.vitalType in ['heart_rate', 'blood_pressure'] &&
+             data.source is string && data.source.size() >= 1 && data.source.size() <= 80 &&
+             data.measuredAtMillis is int && data.measuredAtMillis > 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             (!('heartRateBpm' in data) || (data.heartRateBpm is int && data.heartRateBpm >= 25 && data.heartRateBpm <= 250)) &&
+             (!('systolicMmHg' in data) || (data.systolicMmHg is int && data.systolicMmHg >= 50 && data.systolicMmHg <= 260)) &&
+             (!('diastolicMmHg' in data) || (data.diastolicMmHg is int && data.diastolicMmHg >= 30 && data.diastolicMmHg <= 160)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 250)) &&
+             (
+               (data.vitalType == 'heart_rate' && ('heartRateBpm' in data)) ||
+               (data.vitalType == 'blood_pressure' && ('systolicMmHg' in data) && ('diastolicMmHg' in data))
+             );
+    }
+
+    match /vitals/{vitalId} {
+      allow get, list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(vitalId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'vitalType', 'source', 'measuredAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'vitalType', 'heartRateBpm', 'systolicMmHg', 'diastolicMmHg',
+                         'source', 'measuredAtMillis', 'notes', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidVitalReading(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(vitalId) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().vitalType == existing().vitalType &&
+                       incoming().measuredAtMillis == existing().measuredAtMillis &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidVitalReading(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(vitalId) && existing().userId == request.auth.uid;
+    }
+
+    // 9. Medications & Reminders
+    function isValidMedication(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.dosage is string && data.dosage.size() >= 1 && data.dosage.size() <= 60 &&
+             data.frequency is string && data.frequency.size() >= 1 && data.frequency.size() <= 60 &&
+             data.reminderHour is int && data.reminderHour >= 0 && data.reminderHour <= 23 &&
+             data.reminderMinute is int && data.reminderMinute >= 0 && data.reminderMinute <= 59 &&
+             data.startDate is string && data.startDate.size() >= 4 && data.startDate.size() <= 30 &&
+             data.active is bool &&
+             data.adherenceCount is int && data.adherenceCount >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             (!('endDate' in data) || (data.endDate is string && data.endDate.size() <= 30)) &&
+             (!('instructions' in data) || (data.instructions is string && data.instructions.size() <= 250)) &&
+             (!('lastTakenAtMillis' in data) || (data.lastTakenAtMillis is int && data.lastTakenAtMillis >= 0));
+    }
+
+    match /medications/{medicationId} {
+      allow get, list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(medicationId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'name', 'dosage', 'frequency', 'reminderHour',
+                         'reminderMinute', 'startDate', 'active', 'adherenceCount',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'dosage', 'frequency', 'reminderHour',
+                         'reminderMinute', 'startDate', 'endDate', 'active', 'instructions',
+                         'lastTakenAtMillis', 'adherenceCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidMedication(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(medicationId) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidMedication(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'dosage', 'frequency', 'reminderHour', 'reminderMinute',
+                         'startDate', 'endDate', 'active', 'instructions',
+                         'lastTakenAtMillis', 'adherenceCount', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(medicationId) && existing().userId == request.auth.uid;
+    }
+
+    // 10. Emergency Contacts
+    function isValidEmergencyContact(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.relationship is string && data.relationship.size() >= 1 && data.relationship.size() <= 50 &&
+             data.phoneNumber is string && data.phoneNumber.size() >= 5 && data.phoneNumber.size() <= 30 &&
+             data.primaryContact is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /emergency_contacts/{contactId} {
+      allow get, list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(contactId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'name', 'relationship', 'phoneNumber',
+                         'primaryContact', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'relationship', 'phoneNumber',
+                         'primaryContact', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidEmergencyContact(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(contactId) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidEmergencyContact(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'relationship', 'phoneNumber', 'primaryContact', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(contactId) && existing().userId == request.auth.uid;
+    }
+  }
+}

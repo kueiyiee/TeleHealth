@@ -1,0 +1,6 @@
+{
+  "name": "TeleHealth",
+  "description": "Native Android telehealth application featuring consultations, symptom checker, vitals, Health Connect, medication reminders, clinic locator, and emergency SOS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
