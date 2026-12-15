@@ -146,3 +146,6 @@ exports.scheduledMedicationFollowUp = onSchedule("every 60 minutes", async () =>
     })
   );
 });
+
+// Export trusted account registration and administrator review callables.
+Object.assign(exports, require("./approval"));
