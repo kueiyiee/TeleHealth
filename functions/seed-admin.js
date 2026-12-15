@@ -7,8 +7,8 @@ const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 initializeApp({ credential: applicationDefault() });
 
 async function main() {
-  const email = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
-  const username = (process.env.ADMIN_USERNAME || "cyber.ss").trim();
+  const email = (process.env.ADMIN_EMAIL || "kueiyiee@gmail.com").trim().toLowerCase();
+  const username = (process.env.ADMIN_USERNAME || "TeleHealth Administrator").trim();
   const databaseId = process.env.FIRESTORE_DATABASE_ID ||
     "ai-studio-android-teleheal-3f3a7787-b951-4414-8ccd-42c738eec217";
 
