@@ -1,4 +1,5 @@
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { beforeUserSignedIn, HttpsError: IdentityHttpsError } = require("firebase-functions/v2/identity");
 const { getAuth } = require("firebase-admin/auth");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 
@@ -55,6 +56,8 @@ exports.registerAccount = onCall({ region: "us-central1", enforceAppCheck: false
     accountStatus: "pending",
     approvalStatus: "pending",
     doctorVerified: false,
+    bloodType: clean(request.data?.bloodType, 10),
+    allergies: clean(request.data?.allergies, 300),
     specialty: role === "doctor" ? clean(request.data?.specialty, 80) : "",
     licenseNumber: role === "doctor" ? clean(request.data?.licenseNumber, 60) : "",
     phone: clean(request.data?.phone, 30),
@@ -208,4 +211,24 @@ exports.reviewAccountApplication = onCall({ region: "us-central1" }, async (requ
 
   await batch.commit();
   return { userId: uid, accountStatus: nextStatus };
+});
+
+
+// Once an account has submitted its first application, Firebase Authentication
+// blocks subsequent sign-in attempts until an administrator approves it.
+// A first-time sign-up has no profile yet and is allowed to reach the application
+// submission screen. This trigger requires Firebase Authentication with Identity Platform.
+exports.enforceApprovedAccountSignIn = beforeUserSignedIn({ region: "us-central1" }, async (event) => {
+  const user = event.data;
+  if (!user?.uid || user.customClaims?.admin === true) return;
+
+  const profile = await db().collection("users").doc(user.uid).get();
+  if (!profile.exists) return;
+
+  if (profile.get("accountStatus") !== "approved") {
+    throw new IdentityHttpsError(
+      "permission-denied",
+      "Your TeleHealth account is not approved yet. Please wait for administrator review."
+    );
+  }
 });
