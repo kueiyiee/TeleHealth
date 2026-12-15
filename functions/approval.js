@@ -84,7 +84,7 @@ exports.registerAccount = onCall({ region: "us-central1", enforceAppCheck: false
       licenseNumber: profile.licenseNumber,
       qualifications: clean(request.data?.qualifications, 500),
       clinicName: clean(request.data?.clinicName, 120),
-      yearsExperience: Math.max(0, Math.min(80, Number(request.data?.yearsExperience) || 0)),
+      yearsExperience: Math.floor(Math.max(0, Math.min(80, Number(request.data?.yearsExperience) || 0))),
       phone: profile.phone
     } : { phone: profile.phone })
   };
