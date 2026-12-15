@@ -19,7 +19,9 @@ service cloud.firestore {
     // Administrator privileges must come only from a trusted Firebase Auth custom claim.
     // Never grant administrator access from a client-editable Firestore profile field.
     function isAdmin() {
-      return isSignedIn() && request.auth.token.admin == true;
+      return isSignedIn() &&
+        request.auth.token.keys().hasAny(['admin']) &&
+        request.auth.token.admin == true;
     }
 
     function isRegisteredUser() {
