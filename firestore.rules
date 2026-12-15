@@ -120,6 +120,8 @@ service cloud.firestore {
                        (!('doctorVerified' in existing()) || !('doctorVerified' in incoming()) || incoming().doctorVerified == existing().doctorVerified) &&
                        (!('createdAt' in existing()) || !('createdAt' in incoming()) || incoming().createdAt == existing().createdAt) &&
                        isValidUserProfile(incoming()) &&
+                       (existing().role != 'doctor' ||
+                        incoming().diff(existing()).affectedKeys().hasNone(['specialty', 'licenseNumber'])) &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'displayName', 'email', 'specialty', 'licenseNumber',
                          'phone', 'dateOfBirth', 'bloodType', 'allergies',
@@ -177,6 +179,7 @@ service cloud.firestore {
                        existing().userId == request.auth.uid && isApprovedDoctor() &&
                        incoming().doctorId == existing().doctorId &&
                        incoming().userId == existing().userId &&
+                       incoming().specialty == existing().specialty &&
                        (isAdmin() || incoming().verified == existing().verified) &&
                        incoming().demoData == existing().demoData &&
                        incoming().rating == existing().rating &&
