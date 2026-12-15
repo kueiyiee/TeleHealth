@@ -101,7 +101,6 @@ exports.listPendingAccounts = onCall({ region: "us-central1" }, async (request) 
   requireAdmin(request);
   const snapshot = await db().collection("accountApplications")
     .where("status", "==", "pending")
-    .orderBy("submittedAt", "asc")
     .limit(100)
     .get();
 
