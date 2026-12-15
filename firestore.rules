@@ -121,7 +121,7 @@ service cloud.firestore {
                        (!('createdAt' in existing()) || !('createdAt' in incoming()) || incoming().createdAt == existing().createdAt) &&
                        isValidUserProfile(incoming()) &&
                        (existing().role != 'doctor' ||
-                        incoming().diff(existing()).affectedKeys().hasNone(['specialty', 'licenseNumber'])) &&
+                        !incoming().diff(existing()).affectedKeys().hasAny(['specialty', 'licenseNumber'])) &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'displayName', 'email', 'specialty', 'licenseNumber',
                          'phone', 'dateOfBirth', 'bloodType', 'allergies',
