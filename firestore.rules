@@ -16,17 +16,17 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.firebase.sign_in_provider == 'anonymous';
     }
 
+    // Administrator privileges must come only from a trusted Firebase Auth custom claim.
+    // Never grant administrator access from a client-editable Firestore profile field.
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.admin == true;
+    }
+
     function isRegisteredUser() {
       return isSignedIn() && !isAnonymous() &&
         (isAdmin() ||
          (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountStatus == 'approved'));
-    }
-
-    // Administrator privileges must come only from a trusted Firebase Auth custom claim.
-    // Never grant administrator access from a client-editable Firestore profile field.
-    function isAdmin() {
-      return isSignedIn() && request.auth.token.admin == true;
     }
 
     function isApprovedDoctorUid(uid) {
@@ -126,7 +126,7 @@ service cloud.firestore {
                          'notificationsEnabled', 'geofencingEnabled', 'fcmToken', 'updatedAt', 'doctorVerified'
                        ]);
 
-      allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow delete: if false;
     }
 
     // Registration applications are private to the applicant and administrators.
