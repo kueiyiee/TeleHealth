@@ -40,6 +40,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -59,6 +60,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.ClearCredentialStateRequest
@@ -201,6 +203,8 @@ fun AuthScreen(
     var isAutoChecking by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showDeveloperSheet by remember { mutableStateOf(false) }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -315,8 +319,76 @@ fun AuthScreen(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(22.dp))
+                        Spacer(modifier = Modifier.height(18.dp))
+                        OutlinedTextField(
+                            value = email,
+                            onValueChange = { email = it; errorMessage = null },
+                            label = { Text("Email address") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !isLoading && !isAutoChecking
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it; errorMessage = null },
+                            label = { Text("Password") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !isLoading && !isAutoChecking
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(
+                            onClick = {
+                                errorMessage = null
+                                if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches() || password.isBlank()) {
+                                    errorMessage = "Enter a valid email address and password."
+                                } else {
+                                    isLoading = true
+                                    scope.launch {
+                                        try {
+                                            Firebase.auth.signInWithEmailAndPassword(email.trim(), password).await()
+                                            isLoading = false
+                                            onAuthSuccess()
+                                        } catch (e: Exception) {
+                                            isLoading = false
+                                            errorMessage = e.localizedMessage ?: "Email sign-in failed."
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !isLoading && !isAutoChecking,
+                            modifier = Modifier.fillMaxWidth().height(50.dp)
+                        ) {
+                            Text("Sign in with email")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                errorMessage = null
+                                if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches() || password.length < 6) {
+                                    errorMessage = "Enter a valid email and a password of at least 6 characters."
+                                } else {
+                                    isLoading = true
+                                    scope.launch {
+                                        try {
+                                            Firebase.auth.createUserWithEmailAndPassword(email.trim(), password).await()
+                                            isLoading = false
+                                            onAuthSuccess()
+                                        } catch (e: Exception) {
+                                            isLoading = false
+                                            errorMessage = e.localizedMessage ?: "Account creation failed."
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !isLoading && !isAutoChecking,
+                            modifier = Modifier.fillMaxWidth().height(50.dp)
+                        ) {
+                            Text("Create patient or doctor account")
+                        }
 
+                        Spacer(modifier = Modifier.height(18.dp))
                         Button(
                             onClick = {
                                 errorMessage = null
