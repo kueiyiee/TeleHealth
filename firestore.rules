@@ -366,9 +366,7 @@ service cloud.firestore {
                        isValidId(chatId) &&
                        incoming().patientId == request.auth.uid &&
                        (request.auth.uid in incoming().participantUids) &&
-                       exists(/databases/$(database)/documents/doctors/$(incoming().doctorId)) &&
-                       get(/databases/$(database)/documents/doctors/$(incoming().doctorId)).data.verified == true &&
-                       isApprovedDoctorUid(get(/databases/$(database)/documents/doctors/$(incoming().doctorId)).data.userId) &&
+                       isVerifiedDirectoryDoctor(incoming().doctorId) &&
                        (get(/databases/$(database)/documents/doctors/$(incoming().doctorId)).data.userId in incoming().participantUids) &&
                        incoming().keys().hasAll([
                          'patientId', 'doctorId', 'doctorName', 'patientName',
@@ -383,7 +381,7 @@ service cloud.firestore {
       allow update: if isRegisteredUser() &&
                        isValidId(chatId) &&
                        (request.auth.uid == existing().patientId ||
-                        (exists(/databases/$(database)/documents/doctors/$(existing().doctorId)) &&
+                        (isVerifiedDirectoryDoctor(existing().doctorId) &&
                          get(/databases/$(database)/documents/doctors/$(existing().doctorId)).data.userId == request.auth.uid &&
                          isApprovedDoctor()) || isAdmin()) &&
                        incoming().patientId == existing().patientId &&
