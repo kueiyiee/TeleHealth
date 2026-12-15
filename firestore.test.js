@@ -11,6 +11,7 @@ const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_patient_1";
 const BOB_UID = "bob_patient_2";
 const DR_UID = "dr_veronica_1";
+const DATABASE_ID = "ai-studio-android-teleheal-3f3a7787-b951-4414-8ccd-42c738eec217";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -22,6 +23,7 @@ before(async () => {
   testEnv = await initializeTestEnvironment({
     projectId: PROJECT_ID,
     firestore: {
+      databaseId: DATABASE_ID,
       rules,
       host: emulatorHost,
       port: emulatorPort,
@@ -36,9 +38,49 @@ after(async () => {
 });
 
 beforeEach(async () => {
-  if (testEnv) {
-    await testEnv.clearFirestore();
-  }
+  if (!testEnv) return;
+  await testEnv.clearFirestore();
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    const ts = pastDate();
+    const users = [
+      { uid: ALICE_UID, role: "patient", doctorVerified: false, displayName: "Alice Rivera" },
+      { uid: BOB_UID, role: "patient", doctorVerified: false, displayName: "Bob Rivera" },
+      { uid: DR_UID, role: "doctor", doctorVerified: true, displayName: "Dr. Veronica" },
+    ];
+    for (const user of users) {
+      await db.collection("users").doc(user.uid).set({
+        userId: user.uid,
+        displayName: user.displayName,
+        email: user.uid + "@example.com",
+        role: user.role,
+        doctorVerified: user.doctorVerified,
+        accountStatus: "approved",
+        approvalStatus: "approved",
+        notificationsEnabled: true,
+        geofencingEnabled: false,
+        createdAt: ts,
+        updatedAt: ts,
+      });
+    }
+    await db.collection("doctors").doc("doc_1").set({
+      doctorId: "doc_1",
+      userId: DR_UID,
+      fullName: "Dr. Veronica",
+      specialty: "Cardiology",
+      bio: "Cardiologist",
+      clinicId: "clinic_1",
+      clinicName: "City Clinic",
+      yearsExperience: 8,
+      consultationFeeUsd: 90,
+      availableSlots: ["2026-12-01T10:00"],
+      verified: true,
+      demoData: false,
+      rating: 5.0,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
 });
 
 function pastDate(offsetMs = 5000) {
@@ -56,115 +98,113 @@ test("Unauthenticated access is denied across all private and directory collecti
   await assertFails(unauthDb.collection("emergency_contacts").where("userId", "==", ALICE_UID).get());
 });
 
-test("User profile: owner can create/update; cannot self-verify as doctor or read another user", async () => {
+test("User profiles are server-created and approved users can only edit safe fields", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const ts = pastDate();
 
-  // Patient cannot create profile with doctorVerified: true
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).set({
-      userId: ALICE_UID,
-      displayName: "Alice",
-      role: "doctor",
-      doctorVerified: true,
-      notificationsEnabled: true,
-      geofencingEnabled: false,
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
+  // Client-created patient or doctor profiles are forbidden; registerAccount is the only creation path.
+  await assertFails(aliceDb.collection("users").doc("new_user").set({
+    userId: "new_user",
+    displayName: "New User",
+    role: "patient",
+    accountStatus: "approved",
+    doctorVerified: false,
+  }));
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).get());
 
-  // Valid user profile creation
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).set({
-      userId: ALICE_UID,
-      displayName: "Alice Rivera",
-      email: "alice@example.com",
+  // Clients cannot elevate role or verification state.
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).update({
+    doctorVerified: true,
+    updatedAt: pastDate(1000),
+  }));
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).update({
+    role: "doctor",
+    updatedAt: pastDate(1000),
+  }));
+
+  // An approved account can update permitted profile fields.
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).update({
+    bloodType: "O+",
+    updatedAt: pastDate(1000),
+  }));
+
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).update({
+    displayName: "Hacked",
+    updatedAt: pastDate(1000),
+  }));
+});
+
+test("Pending accounts can read their own application but cannot access protected data", async () => {
+  const pendingUid = "pending_patient_1";
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("users").doc(pendingUid).set({
+      userId: pendingUid,
+      displayName: "Pending Patient",
       role: "patient",
+      accountStatus: "pending",
+      approvalStatus: "pending",
       doctorVerified: false,
       notificationsEnabled: true,
       geofencingEnabled: false,
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
+      createdAt: pastDate(),
+      updatedAt: pastDate(),
+    });
+    await db.collection("accountApplications").doc(pendingUid).set({
+      userId: pendingUid,
+      displayName: "Pending Patient",
+      role: "patient",
+      status: "pending",
+      submittedAt: pastDate(),
+    });
+  });
 
-  // Cannot elevate role or doctorVerified on update
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      doctorVerified: true,
-      updatedAt: pastDate(1000),
-    })
-  );
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      role: "doctor",
-      updatedAt: pastDate(1000),
-    })
-  );
-
-  // Valid partial update
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      bloodType: "O+",
-      updatedAt: pastDate(1000),
-    })
-  );
-
-  // Bob cannot read or modify Alice's profile
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
-  await assertFails(
-    bobDb.collection("users").doc(ALICE_UID).update({
-      displayName: "Hacked",
-      updatedAt: pastDate(1000),
-    })
-  );
+  const pendingDb = testEnv.authenticatedContext(pendingUid).firestore();
+  await assertSucceeds(pendingDb.collection("users").doc(pendingUid).get());
+  await assertSucceeds(pendingDb.collection("accountApplications").doc(pendingUid).get());
+  await assertFails(pendingDb.collection("doctors").get());
+  await assertFails(pendingDb.collection("appointments").get());
+  await assertFails(pendingDb.collection("health_records").where("userId", "==", pendingUid).get());
+  await assertFails(pendingDb.collection("vitals").where("userId", "==", pendingUid).get());
+  await assertFails(pendingDb.collection("medications").where("userId", "==", pendingUid).get());
+  await assertFails(pendingDb.collection("emergency_contacts").where("userId", "==", pendingUid).get());
+  await assertFails(pendingDb.collection("users").doc(pendingUid).update({ accountStatus: "approved" }));
 });
 
-test("Doctor directory: clients cannot self-verify or mark demoData true", async () => {
+test("Only verified doctor directory records are readable; clients cannot create records", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const drDb = testEnv.authenticatedContext(DR_UID).firestore();
-  const ts = pastDate();
 
-  await assertFails(
-    drDb.collection("doctors").doc("doc_1").set({
-      doctorId: "doc_1",
-      userId: DR_UID,
-      fullName: "Dr. Veronica",
-      specialty: "Cardiology",
-      bio: "Cardiologist",
-      clinicId: "clinic_1",
-      clinicName: "City Clinic",
-      yearsExperience: 8,
-      consultationFeeUsd: 90,
-      availableSlots: ["2026-12-01T10:00"],
-      verified: true,
-      demoData: false,
-      rating: 5.0,
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
+  await assertSucceeds(drDb.collection("doctors").doc("doc_1").get());
+  await assertSucceeds(aliceDb.collection("doctors").where("verified", "==", true).get());
+  await assertFails(aliceDb.collection("doctors").get());
 
-  await assertSucceeds(
-    drDb.collection("doctors").doc("doc_1").set({
-      doctorId: "doc_1",
-      userId: DR_UID,
-      fullName: "Dr. Veronica",
-      specialty: "Cardiology",
-      bio: "Cardiologist",
-      clinicId: "clinic_1",
-      clinicName: "City Clinic",
-      yearsExperience: 8,
-      consultationFeeUsd: 90,
-      availableSlots: ["2026-12-01T10:00"],
-      verified: false,
-      demoData: false,
-      rating: 5.0,
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
+  await assertFails(aliceDb.collection("doctors").doc("doc_client").set({
+    doctorId: "doc_client",
+    userId: ALICE_UID,
+    fullName: "Self Verified",
+    specialty: "Cardiology",
+    bio: "Unverified",
+    clinicId: "clinic_1",
+    clinicName: "City Clinic",
+    yearsExperience: 1,
+    consultationFeeUsd: 20,
+    availableSlots: [],
+    verified: true,
+    demoData: false,
+    rating: 0,
+    createdAt: pastDate(),
+    updatedAt: pastDate(),
+  }));
+});
+
+test("Administrator custom claim grants administrative reads; a profile role alone does not", async () => {
+  const adminDb = testEnv.authenticatedContext("reviewer_1", { admin: true }).firestore();
+  const fakeAdminDb = testEnv.authenticatedContext("fake_admin_1").firestore();
+  await assertSucceeds(adminDb.collection("users").get());
+  await assertSucceeds(adminDb.collection("accountApplications").get());
+  await assertFails(fakeAdminDb.collection("accountApplications").get());
 });
 
 test("Appointments & double-booking slot lock: atomic transaction and participant-only access", async () => {

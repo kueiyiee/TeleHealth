@@ -57,6 +57,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.R
 import com.jetbase.telehealth.data.Repo
+import com.jetbase.telehealth.data.ApprovalRepository
 import com.jetbase.telehealth.data.SecurePrefs
 import com.jetbase.telehealth.data.UiState
 import com.jetbase.telehealth.health.HealthConnectManager
@@ -139,6 +140,7 @@ fun AppContent(
             factory = factory
         )
         AuthenticatedGate(
+            repo = repo,
             viewModel = viewModel,
             currentUserId = currentUser.uid,
             initialDisplayName = currentUser.displayName ?: "",
@@ -152,6 +154,7 @@ fun AppContent(
 
 @Composable
 private fun AuthenticatedGate(
+    repo: Repo,
     viewModel: TeleHealthViewModel,
     currentUserId: String,
     initialDisplayName: String,
@@ -199,6 +202,16 @@ private fun AuthenticatedGate(
                     onSignOut = {
                         signOutUser(credentialManager, scope, securePrefs)
                     }
+                )
+            } else if (profile.role == "admin" && profile.accountStatus == "approved") {
+                AdminReviewScreen(
+                    repository = remember { ApprovalRepository() },
+                    onSignOut = { signOutUser(credentialManager, scope, securePrefs) }
+                )
+            } else if (profile.accountStatus != "approved") {
+                AccountPendingScreen(
+                    accountStatus = profile.accountStatus,
+                    onSignOut = { signOutUser(credentialManager, scope, securePrefs) }
                 )
             } else {
                 MainNavigationShell(

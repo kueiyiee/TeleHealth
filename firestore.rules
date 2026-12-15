@@ -7,9 +7,44 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Core primitives
+    // Core Authentication & Session Primitives
     function isSignedIn() {
       return request.auth != null;
+    }
+
+    function isAnonymous() {
+      return isSignedIn() && request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+
+    // Administrator privileges must come only from a trusted Firebase Auth custom claim.
+    // Never grant administrator access from a client-editable Firestore profile field.
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.get('admin', false) == true;
+    }
+
+    function isRegisteredUser() {
+      return isSignedIn() && !isAnonymous() &&
+        (isAdmin() ||
+         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountStatus == 'approved'));
+    }
+
+    function isApprovedDoctorUid(uid) {
+      return uid is string &&
+             exists(/databases/$(database)/documents/users/$(uid)) &&
+             get(/databases/$(database)/documents/users/$(uid)).data.role == 'doctor' &&
+             get(/databases/$(database)/documents/users/$(uid)).data.doctorVerified == true &&
+             get(/databases/$(database)/documents/users/$(uid)).data.accountStatus == 'approved';
+    }
+
+    function isApprovedDoctor() {
+      return isRegisteredUser() && isApprovedDoctorUid(request.auth.uid);
+    }
+
+    function isVerifiedDirectoryDoctor(doctorId) {
+      return exists(/databases/$(database)/documents/doctors/$(doctorId)) &&
+             get(/databases/$(database)/documents/doctors/$(doctorId)).data.verified == true &&
+             isApprovedDoctorUid(get(/databases/$(database)/documents/doctors/$(doctorId)).data.userId);
     }
 
     function isValidId(id) {
@@ -28,16 +63,33 @@ service cloud.firestore {
       return ts is timestamp && ts <= request.time;
     }
 
+    function isOptionalTimestamp(data, key) {
+      return !(key in data) || data[key] == null || isValidTimestamp(data[key]);
+    }
+
+    // Helper to retrieve calling user profile role
+    function getUserRole() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : 'patient';
+    }
+
+    // A role string alone is never sufficient: the trusted verification flag is required.
+    function isUserDoctor() {
+      return isApprovedDoctor();
+    }
+
     // 1. User Profiles
     function isValidUserProfile(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
              data.role in ['patient', 'doctor'] &&
-             data.doctorVerified is bool &&
-             data.notificationsEnabled is bool &&
-             data.geofencingEnabled is bool &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt) &&
+             (!('doctorVerified' in data) || data.doctorVerified is bool) &&
+             (!('notificationsEnabled' in data) || data.notificationsEnabled is bool) &&
+             (!('geofencingEnabled' in data) || data.geofencingEnabled is bool) &&
+             isOptionalTimestamp(data, 'createdAt') &&
+             isOptionalTimestamp(data, 'updatedAt') &&
+             (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
              (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
              (!('specialty' in data) || (data.specialty is string && data.specialty.size() <= 80)) &&
              (!('licenseNumber' in data) || (data.licenseNumber is string && data.licenseNumber.size() <= 60)) &&
@@ -49,43 +101,50 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow get, list: if isSignedIn() && request.auth.uid == userId;
+      // Users can read their own profile. Administrators can review account profiles.
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
 
-      allow create: if isSignedIn() &&
-                       isValidId(userId) &&
-                       request.auth.uid == userId &&
-                       incoming().userId == request.auth.uid &&
-                       incoming().doctorVerified == false &&
-                       incoming().keys().hasAll([
-                         'userId', 'displayName', 'role', 'doctorVerified',
-                         'notificationsEnabled', 'geofencingEnabled', 'createdAt', 'updatedAt'
-                       ]) &&
-                       incoming().keys().hasOnly([
-                         'userId', 'displayName', 'email', 'role', 'doctorVerified',
-                         'specialty', 'licenseNumber', 'phone', 'dateOfBirth',
-                         'bloodType', 'allergies', 'notificationsEnabled',
-                         'geofencingEnabled', 'fcmToken', 'createdAt', 'updatedAt'
-                       ]) &&
-                       isValidUserProfile(incoming());
+      // Client-created profiles are patient-only. Physician profiles and verification
+      // state must be created/updated by trusted Cloud Functions using the Admin SDK.
+      // All account profiles are created by the trusted registerAccount callable.
+      allow create: if false;
 
-      allow update: if isSignedIn() &&
+      // Client profile edits cannot change role or verification state, including for admins.
+      // Privileged changes must use Admin SDK code in trusted Cloud Functions.
+      allow update: if isRegisteredUser() &&
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        incoming().userId == existing().userId &&
                        incoming().role == existing().role &&
-                       incoming().doctorVerified == existing().doctorVerified &&
-                       incoming().createdAt == existing().createdAt &&
+                       (!('doctorVerified' in existing()) || !('doctorVerified' in incoming()) || incoming().doctorVerified == existing().doctorVerified) &&
+                       (!('createdAt' in existing()) || !('createdAt' in incoming()) || incoming().createdAt == existing().createdAt) &&
                        isValidUserProfile(incoming()) &&
+                       (existing().role != 'doctor' ||
+                        !incoming().diff(existing()).affectedKeys().hasAny(['specialty', 'licenseNumber'])) &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'displayName', 'email', 'specialty', 'licenseNumber',
                          'phone', 'dateOfBirth', 'bloodType', 'allergies',
-                         'notificationsEnabled', 'geofencingEnabled', 'fcmToken', 'updatedAt'
+                         'notificationsEnabled', 'geofencingEnabled', 'fcmToken', 'updatedAt', 'doctorVerified'
                        ]);
 
-      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow delete: if false;
     }
 
-    // 2. Doctors Directory (non-PII directory; client cannot self-verify or create demo profiles)
+    // Registration applications are private to the applicant and administrators.
+    // Client writes are disabled; the callable functions use the Admin SDK.
+    match /accountApplications/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /accountAuditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // 2. Doctors Directory (non-PII directory; client cannot self-verify or create demo profiles unless admin)
     function isValidDoctor(data) {
       return data.doctorId is string && data.doctorId.size() >= 1 && data.doctorId.size() <= 128 &&
              data.userId is string && data.userId.size() <= 128 &&
@@ -101,100 +160,109 @@ service cloud.firestore {
              data.verified is bool &&
              data.demoData is bool &&
              data.rating is number && data.rating >= 0 && data.rating <= 5 &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+             isOptionalTimestamp(data, 'createdAt') &&
+             isOptionalTimestamp(data, 'updatedAt');
     }
 
     match /doctors/{doctorId} {
-      allow get, list: if isSignedIn();
+      // Only verified physician directory entries are public to signed-in users.
+      // Admins may inspect unverified entries during review.
+      allow get, list: if isRegisteredUser() &&
+                         (resource.data.verified == true || resource.data.demoData == true || isAdmin());
 
-      allow create: if isSignedIn() &&
-                       isValidId(doctorId) &&
-                       incoming().doctorId == doctorId &&
-                       incoming().userId == request.auth.uid &&
-                       incoming().verified == false &&
-                       incoming().demoData == false &&
-                       incoming().keys().hasAll([
-                         'doctorId', 'userId', 'fullName', 'specialty', 'bio',
-                         'clinicId', 'clinicName', 'yearsExperience', 'consultationFeeUsd',
-                         'availableSlots', 'verified', 'demoData', 'rating', 'createdAt', 'updatedAt'
-                       ]) &&
-                       incoming().keys().hasOnly([
-                         'doctorId', 'userId', 'fullName', 'specialty', 'bio',
-                         'clinicId', 'clinicName', 'yearsExperience', 'consultationFeeUsd',
-                         'availableSlots', 'verified', 'demoData', 'rating', 'createdAt', 'updatedAt'
-                       ]) &&
-                       isValidDoctor(incoming());
+      // Only registered users who are doctors or admins can create/update doctor profiles
+      // Doctor directory records are created by the trusted approval Cloud Function.
+      allow create: if false;
 
-      allow update: if isSignedIn() &&
+      allow update: if isRegisteredUser() &&
                        isValidId(doctorId) &&
-                       existing().userId == request.auth.uid &&
+                       existing().userId == request.auth.uid && isApprovedDoctor() &&
                        incoming().doctorId == existing().doctorId &&
                        incoming().userId == existing().userId &&
-                       incoming().verified == existing().verified &&
+                       incoming().specialty == existing().specialty &&
+                       (isAdmin() || incoming().verified == existing().verified) &&
                        incoming().demoData == existing().demoData &&
                        incoming().rating == existing().rating &&
-                       incoming().createdAt == existing().createdAt &&
+                       (!('createdAt' in existing()) || !('createdAt' in incoming()) || incoming().createdAt == existing().createdAt) &&
                        isValidDoctor(incoming()) &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'fullName', 'specialty', 'bio', 'clinicId', 'clinicName',
-                         'yearsExperience', 'consultationFeeUsd', 'availableSlots', 'updatedAt'
+                         'yearsExperience', 'consultationFeeUsd', 'availableSlots', 'verified', 'updatedAt'
                        ]);
 
       allow delete: if false;
     }
 
-    // 3. Clinics / Facilities (read-only directory seeded by Admin SDK)
-    match /clinics/{clinicId} {
-      allow get, list: if isSignedIn();
-      allow write: if false;
+    // Physician applications. All writes and status transitions are performed by
+    // authenticated Cloud Functions using the Firebase Admin SDK. Applicants can
+    // read only their own application; administrators can review all applications.
+    match /physicianApplications/{applicationId} {
+      allow get: if isSignedIn() &&
+                   (isAdmin() || resource.data.userId == request.auth.uid ||
+                    resource.data.applicantUid == request.auth.uid);
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
     }
 
-    // 4. Doctor Slot Locks (prevents concurrent double-booking)
+    // 3. Clinics / Facilities (read-only directory seeded by Admin SDK)
+    match /clinics/{clinicId} {
+      allow get, list: if isRegisteredUser();
+      allow write: if isAdmin();
+    }
+
+    // 4. Doctor Slot Locks (prevents concurrent double-booking; Registered users only, no anonymous guests)
     function isValidDoctorSlot(data) {
       return data.doctorId is string && data.doctorId.size() >= 1 && data.doctorId.size() <= 128 &&
              data.slotIso is string && data.slotIso.size() >= 8 && data.slotIso.size() <= 40 &&
              data.appointmentId is string && data.appointmentId.size() >= 1 && data.appointmentId.size() <= 128 &&
              data.patientId is string && data.patientId.size() >= 1 && data.patientId.size() <= 128 &&
              data.status in ['booked', 'released'] &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+             isOptionalTimestamp(data, 'createdAt') &&
+             isOptionalTimestamp(data, 'updatedAt');
     }
 
     match /doctor_slots/{slotKey} {
-      allow get: if isSignedIn() && isValidId(slotKey);
+      allow get: if isRegisteredUser() && isValidId(slotKey);
       allow list: if false;
 
-      allow create: if isSignedIn() &&
+      allow create: if isRegisteredUser() &&
                        isValidId(slotKey) &&
                        incoming().patientId == request.auth.uid &&
                        incoming().status == 'booked' &&
                        incoming().keys().hasAll([
-                         'doctorId', 'slotIso', 'appointmentId', 'patientId', 'status', 'createdAt', 'updatedAt'
+                         'doctorId', 'slotIso', 'appointmentId', 'patientId', 'status'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'doctorId', 'slotIso', 'appointmentId', 'patientId', 'status', 'createdAt', 'updatedAt'
+                         'id', 'doctorId', 'slotIso', 'appointmentId', 'patientId', 'status', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidDoctorSlot(incoming()) &&
-                       existsAfter(/databases/$(database)/documents/appointments/$(incoming().appointmentId));
+                       existsAfter(/databases/$(database)/documents/appointments/$(incoming().appointmentId)) &&
+                       getAfter(/databases/$(database)/documents/appointments/$(incoming().appointmentId)).data.patientId == request.auth.uid &&
+                       getAfter(/databases/$(database)/documents/appointments/$(incoming().appointmentId)).data.doctorId == incoming().doctorId &&
+                       getAfter(/databases/$(database)/documents/appointments/$(incoming().appointmentId)).data.slotIso == incoming().slotIso &&
+                       getAfter(/databases/$(database)/documents/appointments/$(incoming().appointmentId)).data.slotKey == slotKey;
 
-      allow update: if isSignedIn() &&
+      allow update: if isRegisteredUser() &&
                        isValidId(slotKey) &&
                        incoming().doctorId == existing().doctorId &&
                        incoming().slotIso == existing().slotIso &&
-                       incoming().createdAt == existing().createdAt &&
+                       (!('createdAt' in existing()) || !('createdAt' in incoming()) || incoming().createdAt == existing().createdAt) &&
                        isValidDoctorSlot(incoming()) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['patientId', 'appointmentId', 'status', 'updatedAt']) &&
                        (
                          (existing().patientId == request.auth.uid && incoming().status == 'released') ||
                          (existing().status == 'released' && incoming().status == 'booked' && incoming().patientId == request.auth.uid &&
-                           existsAfter(/databases/$(database)/documents/appointments/$(incoming().appointmentId)))
+                           existsAfter(/databases/$(database)/documents/appointments/$(incoming().appointmentId)) &&
+                           getAfter(/databases/$(database)/documents/appointments/$(incoming().appointmentId)).data.patientId == request.auth.uid &&
+                           getAfter(/databases/$(database)/documents/appointments/$(incoming().appointmentId)).data.doctorId == incoming().doctorId &&
+                           getAfter(/databases/$(database)/documents/appointments/$(incoming().appointmentId)).data.slotIso == incoming().slotIso &&
+                           getAfter(/databases/$(database)/documents/appointments/$(incoming().appointmentId)).data.slotKey == slotKey)
                        );
 
-      allow delete: if false;
+      allow delete: if isAdmin();
     }
 
-    // 5. Appointments
+    // 5. Appointments (Registered users only; strict status transition rules)
     function isValidAppointment(data) {
       return data.patientId is string && data.patientId.size() >= 1 && data.patientId.size() <= 128 &&
              data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 80 &&
@@ -210,33 +278,39 @@ service cloud.firestore {
              data.participantUids is list && data.participantUids.size() >= 1 && data.participantUids.size() <= 2 &&
              (data.participantUids[0] is string) &&
              data.demoConsultation is bool &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+             isOptionalTimestamp(data, 'createdAt') &&
+             isOptionalTimestamp(data, 'updatedAt');
     }
 
     match /appointments/{appointmentId} {
-      allow get, list: if isSignedIn() && (request.auth.uid in resource.data.participantUids);
+      allow get, list: if isRegisteredUser() && (request.auth.uid in resource.data.participantUids || isAdmin());
 
-      allow create: if isSignedIn() &&
+      // Only registered users can create appointments
+      allow create: if isRegisteredUser() &&
                        isValidId(appointmentId) &&
                        incoming().patientId == request.auth.uid &&
                        (request.auth.uid in incoming().participantUids) &&
                        incoming().status == 'scheduled' &&
+                       isApprovedDoctorUid(incoming().doctorUserId) &&
+                       exists(/databases/$(database)/documents/doctors/$(incoming().doctorId)) &&
+                       get(/databases/$(database)/documents/doctors/$(incoming().doctorId)).data.userId == incoming().doctorUserId &&
+                       get(/databases/$(database)/documents/doctors/$(incoming().doctorId)).data.verified == true &&
                        incoming().keys().hasAll([
                          'patientId', 'patientName', 'doctorId', 'doctorUserId', 'doctorName',
                          'specialty', 'slotIso', 'slotKey', 'reason', 'status',
-                         'meetingRoomId', 'participantUids', 'demoConsultation', 'createdAt', 'updatedAt'
+                         'meetingRoomId', 'participantUids', 'demoConsultation'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'patientId', 'patientName', 'doctorId', 'doctorUserId', 'doctorName',
+                         'id', 'patientId', 'patientName', 'doctorId', 'doctorUserId', 'doctorName',
                          'specialty', 'slotIso', 'slotKey', 'reason', 'status',
                          'meetingRoomId', 'participantUids', 'demoConsultation', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidAppointment(incoming());
 
-      allow update: if isSignedIn() &&
+      // Appointment update: Patients can only cancel scheduled appointments. Clinicians can update status to in_progress, completed, or cancelled.
+      allow update: if isRegisteredUser() &&
                        isValidId(appointmentId) &&
-                       (request.auth.uid in existing().participantUids) &&
+                       (request.auth.uid in existing().participantUids || isAdmin()) &&
                        existing().status != 'completed' &&
                        existing().status != 'cancelled' &&
                        incoming().patientId == existing().patientId &&
@@ -247,14 +321,20 @@ service cloud.firestore {
                        incoming().meetingRoomId == existing().meetingRoomId &&
                        incoming().participantUids == existing().participantUids &&
                        incoming().demoConsultation == existing().demoConsultation &&
-                       incoming().createdAt == existing().createdAt &&
+                       (!('createdAt' in existing()) || !('createdAt' in incoming()) || incoming().createdAt == existing().createdAt) &&
                        isValidAppointment(incoming()) &&
+                       (
+                         // Patient cancellation rule: patient can update status to 'cancelled' from 'scheduled'
+                         (request.auth.uid == existing().patientId && incoming().status == 'cancelled' && existing().status == 'scheduled') ||
+                         // Clinician status transition rule: doctor can update to 'in_progress', 'completed', or 'cancelled'
+                         (((request.auth.uid == existing().doctorUserId && isApprovedDoctor()) || isAdmin()) && incoming().status in ['in_progress', 'completed', 'cancelled'])
+                       ) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
 
-      allow delete: if false;
+      allow delete: if isAdmin();
     }
 
-    // 6. Chats & Messages
+    // 6. Chats & Messages (Registered users only)
     function isValidChatThread(data) {
       return data.patientId is string && data.patientId.size() >= 1 && data.patientId.size() <= 128 &&
              data.doctorId is string && data.doctorId.size() >= 1 && data.doctorId.size() <= 128 &&
@@ -263,10 +343,10 @@ service cloud.firestore {
              data.participantUids is list && data.participantUids.size() >= 1 && data.participantUids.size() <= 2 &&
              (data.participantUids[0] is string) &&
              data.lastMessage is string && data.lastMessage.size() <= 500 &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt) &&
+             isOptionalTimestamp(data, 'createdAt') &&
+             isOptionalTimestamp(data, 'updatedAt') &&
              (!('appointmentId' in data) || (data.appointmentId is string && data.appointmentId.size() <= 128)) &&
-             (!('lastMessageAt' in data) || isValidTimestamp(data.lastMessageAt));
+             (!('lastMessageAt' in data) || isOptionalTimestamp(data, 'lastMessageAt'));
     }
 
     function isValidChatMessage(data) {
@@ -276,62 +356,71 @@ service cloud.firestore {
              data.participantUids is list && data.participantUids.size() >= 1 && data.participantUids.size() <= 2 &&
              (data.participantUids[0] is string) &&
              data.body is string && data.body.size() >= 1 && data.body.size() <= 1000 &&
-             isValidTimestamp(data.createdAt);
+             isOptionalTimestamp(data, 'createdAt');
     }
 
     match /chats/{chatId} {
-      allow get, list: if isSignedIn() && (request.auth.uid in resource.data.participantUids);
+      allow get, list: if isRegisteredUser() && (request.auth.uid in resource.data.participantUids || isAdmin());
 
-      allow create: if isSignedIn() &&
+      allow create: if isRegisteredUser() &&
                        isValidId(chatId) &&
                        incoming().patientId == request.auth.uid &&
                        (request.auth.uid in incoming().participantUids) &&
+                       isVerifiedDirectoryDoctor(incoming().doctorId) &&
+                       (get(/databases/$(database)/documents/doctors/$(incoming().doctorId)).data.userId in incoming().participantUids) &&
                        incoming().keys().hasAll([
                          'patientId', 'doctorId', 'doctorName', 'patientName',
-                         'participantUids', 'lastMessage', 'createdAt', 'updatedAt'
+                         'participantUids', 'lastMessage'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'appointmentId', 'patientId', 'doctorId', 'doctorName', 'patientName',
+                         'id', 'appointmentId', 'patientId', 'doctorId', 'doctorName', 'patientName',
                          'participantUids', 'lastMessage', 'lastMessageAt', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidChatThread(incoming());
 
-      allow update: if isSignedIn() &&
+      allow update: if isRegisteredUser() &&
                        isValidId(chatId) &&
-                       (request.auth.uid in existing().participantUids) &&
+                       (request.auth.uid == existing().patientId ||
+                        (isVerifiedDirectoryDoctor(existing().doctorId) &&
+                         get(/databases/$(database)/documents/doctors/$(existing().doctorId)).data.userId == request.auth.uid &&
+                         isApprovedDoctor()) || isAdmin()) &&
                        incoming().patientId == existing().patientId &&
                        incoming().doctorId == existing().doctorId &&
                        incoming().participantUids == existing().participantUids &&
-                       incoming().createdAt == existing().createdAt &&
+                       (!('createdAt' in existing()) || !('createdAt' in incoming()) || incoming().createdAt == existing().createdAt) &&
                        isValidChatThread(incoming()) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastMessageAt', 'updatedAt']);
 
-      allow delete: if false;
+      allow delete: if isAdmin();
 
       match /messages/{messageId} {
-        allow get, list: if isSignedIn() && (request.auth.uid in resource.data.participantUids);
+        allow get, list: if isRegisteredUser() && (request.auth.uid in resource.data.participantUids || isAdmin());
 
-        allow create: if isSignedIn() &&
+        allow create: if isRegisteredUser() &&
                          isValidId(chatId) &&
                          isValidId(messageId) &&
                          incoming().chatId == chatId &&
                          incoming().senderId == request.auth.uid &&
                          (request.auth.uid in incoming().participantUids) &&
                          incoming().keys().hasAll([
-                           'chatId', 'senderId', 'senderName', 'participantUids', 'body', 'createdAt'
+                           'chatId', 'senderId', 'senderName', 'participantUids', 'body'
                          ]) &&
                          incoming().keys().hasOnly([
-                           'chatId', 'senderId', 'senderName', 'participantUids', 'body', 'createdAt'
+                           'id', 'chatId', 'senderId', 'senderName', 'participantUids', 'body', 'createdAt'
                          ]) &&
                          isValidChatMessage(incoming()) &&
                          exists(/databases/$(database)/documents/chats/$(chatId)) &&
-                         (request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids);
+                         (request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids) &&
+                         (request.auth.uid == get(/databases/$(database)/documents/chats/$(chatId)).data.patientId ||
+                          (exists(/databases/$(database)/documents/doctors/$(get(/databases/$(database)/documents/chats/$(chatId)).data.doctorId)) &&
+                           get(/databases/$(database)/documents/doctors/$(get(/databases/$(database)/documents/chats/$(chatId)).data.doctorId)).data.userId == request.auth.uid &&
+                           isApprovedDoctor()));
 
-        allow update, delete: if false;
+        allow update, delete: if isAdmin();
       }
     }
 
-    // 7. Medical Health Records
+    // 7. Medical Health Records (Registered users only; owner or admin)
     function isValidHealthRecord(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
@@ -340,49 +429,49 @@ service cloud.firestore {
              data.source is string && data.source.size() >= 1 && data.source.size() <= 80 &&
              data.summary is string && data.summary.size() <= 1000 &&
              data.recordedDate is string && data.recordedDate.size() >= 4 && data.recordedDate.size() <= 30 &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt) &&
+             isOptionalTimestamp(data, 'createdAt') &&
+             isOptionalTimestamp(data, 'updatedAt') &&
              (!('attachmentUri' in data) || (data.attachmentUri is string && data.attachmentUri.size() <= 500));
     }
 
     match /health_records/{recordId} {
-      allow get, list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get, list: if isRegisteredUser() && (resource.data.userId == request.auth.uid);
 
-      allow create: if isSignedIn() &&
+      allow create: if isRegisteredUser() &&
                        isValidId(recordId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll([
                          'userId', 'title', 'recordType', 'providerName', 'source',
-                         'summary', 'recordedDate', 'createdAt', 'updatedAt'
+                         'summary', 'recordedDate'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'title', 'recordType', 'providerName', 'source',
+                         'id', 'userId', 'title', 'recordType', 'providerName', 'source',
                          'summary', 'recordedDate', 'attachmentUri', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidHealthRecord(incoming());
 
-      allow update: if isSignedIn() &&
+      allow update: if isRegisteredUser() &&
                        isValidId(recordId) &&
-                       existing().userId == request.auth.uid &&
+                       (existing().userId == request.auth.uid) &&
                        incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
+                       (!('createdAt' in existing()) || !('createdAt' in incoming()) || incoming().createdAt == existing().createdAt) &&
                        isValidHealthRecord(incoming()) &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'title', 'recordType', 'providerName', 'source',
                          'summary', 'recordedDate', 'attachmentUri', 'updatedAt'
                        ]);
 
-      allow delete: if isSignedIn() && isValidId(recordId) && existing().userId == request.auth.uid;
+      allow delete: if isRegisteredUser() && isValidId(recordId) && (existing().userId == request.auth.uid);
     }
 
-    // 8. Vitals
+    // 8. Vitals (Registered users only; owner or admin)
     function isValidVitalReading(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.vitalType in ['heart_rate', 'blood_pressure'] &&
              data.source is string && data.source.size() >= 1 && data.source.size() <= 80 &&
              data.measuredAtMillis is int && data.measuredAtMillis > 0 &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt) &&
+             isOptionalTimestamp(data, 'createdAt') &&
+             isOptionalTimestamp(data, 'updatedAt') &&
              (!('heartRateBpm' in data) || (data.heartRateBpm is int && data.heartRateBpm >= 25 && data.heartRateBpm <= 250)) &&
              (!('systolicMmHg' in data) || (data.systolicMmHg is int && data.systolicMmHg >= 50 && data.systolicMmHg <= 260)) &&
              (!('diastolicMmHg' in data) || (data.diastolicMmHg is int && data.diastolicMmHg >= 30 && data.diastolicMmHg <= 160)) &&
@@ -394,34 +483,34 @@ service cloud.firestore {
     }
 
     match /vitals/{vitalId} {
-      allow get, list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get, list: if isRegisteredUser() && (resource.data.userId == request.auth.uid);
 
-      allow create: if isSignedIn() &&
+      allow create: if isRegisteredUser() &&
                        isValidId(vitalId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll([
-                         'userId', 'vitalType', 'source', 'measuredAtMillis', 'createdAt', 'updatedAt'
+                         'userId', 'vitalType', 'source', 'measuredAtMillis'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'vitalType', 'heartRateBpm', 'systolicMmHg', 'diastolicMmHg',
+                         'id', 'userId', 'vitalType', 'heartRateBpm', 'systolicMmHg', 'diastolicMmHg',
                          'source', 'measuredAtMillis', 'notes', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidVitalReading(incoming());
 
-      allow update: if isSignedIn() &&
+      allow update: if isRegisteredUser() &&
                        isValidId(vitalId) &&
-                       existing().userId == request.auth.uid &&
+                       (existing().userId == request.auth.uid) &&
                        incoming().userId == existing().userId &&
                        incoming().vitalType == existing().vitalType &&
                        incoming().measuredAtMillis == existing().measuredAtMillis &&
-                       incoming().createdAt == existing().createdAt &&
+                       (!('createdAt' in existing()) || !('createdAt' in incoming()) || incoming().createdAt == existing().createdAt) &&
                        isValidVitalReading(incoming()) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'updatedAt']);
 
-      allow delete: if isSignedIn() && isValidId(vitalId) && existing().userId == request.auth.uid;
+      allow delete: if isRegisteredUser() && isValidId(vitalId) && (existing().userId == request.auth.uid);
     }
 
-    // 9. Medications & Reminders
+    // 9. Medications & Reminders (Registered users only; owner or admin)
     function isValidMedication(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
@@ -432,36 +521,35 @@ service cloud.firestore {
              data.startDate is string && data.startDate.size() >= 4 && data.startDate.size() <= 30 &&
              data.active is bool &&
              data.adherenceCount is int && data.adherenceCount >= 0 &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt) &&
+             isOptionalTimestamp(data, 'createdAt') &&
+             isOptionalTimestamp(data, 'updatedAt') &&
              (!('endDate' in data) || (data.endDate is string && data.endDate.size() <= 30)) &&
              (!('instructions' in data) || (data.instructions is string && data.instructions.size() <= 250)) &&
              (!('lastTakenAtMillis' in data) || (data.lastTakenAtMillis is int && data.lastTakenAtMillis >= 0));
     }
 
     match /medications/{medicationId} {
-      allow get, list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get, list: if isRegisteredUser() && (resource.data.userId == request.auth.uid);
 
-      allow create: if isSignedIn() &&
+      allow create: if isRegisteredUser() &&
                        isValidId(medicationId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll([
                          'userId', 'name', 'dosage', 'frequency', 'reminderHour',
-                         'reminderMinute', 'startDate', 'active', 'adherenceCount',
-                         'createdAt', 'updatedAt'
+                         'reminderMinute', 'startDate', 'active', 'adherenceCount'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'name', 'dosage', 'frequency', 'reminderHour',
+                         'id', 'userId', 'name', 'dosage', 'frequency', 'reminderHour',
                          'reminderMinute', 'startDate', 'endDate', 'active', 'instructions',
                          'lastTakenAtMillis', 'adherenceCount', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidMedication(incoming());
 
-      allow update: if isSignedIn() &&
+      allow update: if isRegisteredUser() &&
                        isValidId(medicationId) &&
-                       existing().userId == request.auth.uid &&
+                       (existing().userId == request.auth.uid) &&
                        incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
+                       (!('createdAt' in existing()) || !('createdAt' in incoming()) || incoming().createdAt == existing().createdAt) &&
                        isValidMedication(incoming()) &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'name', 'dosage', 'frequency', 'reminderHour', 'reminderMinute',
@@ -469,47 +557,47 @@ service cloud.firestore {
                          'lastTakenAtMillis', 'adherenceCount', 'updatedAt'
                        ]);
 
-      allow delete: if isSignedIn() && isValidId(medicationId) && existing().userId == request.auth.uid;
+      allow delete: if isRegisteredUser() && isValidId(medicationId) && (existing().userId == request.auth.uid);
     }
 
-    // 10. Emergency Contacts
+    // 10. Emergency Contacts (Registered users only; owner or admin)
     function isValidEmergencyContact(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
              data.relationship is string && data.relationship.size() >= 1 && data.relationship.size() <= 50 &&
              data.phoneNumber is string && data.phoneNumber.size() >= 5 && data.phoneNumber.size() <= 30 &&
              data.primaryContact is bool &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+             isOptionalTimestamp(data, 'createdAt') &&
+             isOptionalTimestamp(data, 'updatedAt');
     }
 
     match /emergency_contacts/{contactId} {
-      allow get, list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get, list: if isRegisteredUser() && (resource.data.userId == request.auth.uid);
 
-      allow create: if isSignedIn() &&
+      allow create: if isRegisteredUser() &&
                        isValidId(contactId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll([
                          'userId', 'name', 'relationship', 'phoneNumber',
-                         'primaryContact', 'createdAt', 'updatedAt'
+                         'primaryContact'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'name', 'relationship', 'phoneNumber',
+                         'id', 'userId', 'name', 'relationship', 'phoneNumber',
                          'primaryContact', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidEmergencyContact(incoming());
 
-      allow update: if isSignedIn() &&
+      allow update: if isRegisteredUser() &&
                        isValidId(contactId) &&
-                       existing().userId == request.auth.uid &&
+                       (existing().userId == request.auth.uid) &&
                        incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
+                       (!('createdAt' in existing()) || !('createdAt' in incoming()) || incoming().createdAt == existing().createdAt) &&
                        isValidEmergencyContact(incoming()) &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'name', 'relationship', 'phoneNumber', 'primaryContact', 'updatedAt'
                        ]);
 
-      allow delete: if isSignedIn() && isValidId(contactId) && existing().userId == request.auth.uid;
+      allow delete: if isRegisteredUser() && isValidId(contactId) && (existing().userId == request.auth.uid);
     }
   }
 }

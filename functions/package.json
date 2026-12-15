@@ -7,7 +7,9 @@
     "node": "20"
   },
   "scripts": {
-    "seed": "node seed.js"
+    "seed": "node seed.js",
+    "seed-admin": "node seed-admin.js",
+    "migrate-account-status": "node migrate-account-status.js"
   },
   "dependencies": {
     "firebase-admin": "^13.0.1",

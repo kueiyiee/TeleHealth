@@ -7,6 +7,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.functions.FirebaseFunctions
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -130,52 +131,27 @@ class Repo(
         return try {
             val docRef = db.collection(Config.COLLECTION_USERS).document(uid)
             val existing = docRef.get().await()
-            if (existing.exists()) {
-                val profile = existing.toObject(
-                    UserProfile::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ) ?: error("Unable to read existing profile")
-                Result.success(profile)
-            } else {
+            if (!existing.exists()) {
                 val safeName = displayName.trim().ifBlank { "TeleHealth User" }.take(80)
-                val profile = UserProfile(
-                    id = uid,
-                    userId = uid,
-                    displayName = safeName,
-                    email = auth.currentUser?.email,
-                    role = role.wireValue,
-                    doctorVerified = false,
-                    specialty = specialty?.takeIf { it.isNotBlank() },
-                    licenseNumber = licenseNumber?.takeIf { it.isNotBlank() },
-                    bloodType = bloodType?.trim()?.take(10)?.takeIf { it.isNotEmpty() },
-                    allergies = allergies?.trim()?.take(300)?.takeIf { it.isNotEmpty() },
-                    notificationsEnabled = true,
-                    geofencingEnabled = false
+                val payload = hashMapOf<String, Any>(
+                    "displayName" to safeName,
+                    "role" to role.wireValue,
+                    "specialty" to (specialty?.trim()?.take(80) ?: ""),
+                    "licenseNumber" to (licenseNumber?.trim()?.take(60) ?: ""),
+                    "bloodType" to (bloodType?.trim()?.take(10) ?: ""),
+                    "allergies" to (allergies?.trim()?.take(300) ?: "")
                 )
-                docRef.set(profile.toCreateMap()).await()
-                if (role == UserRole.DOCTOR) {
-                    val doctorId = "doc_$uid"
-                    val doctorPayload = mapOf(
-                        "doctorId" to doctorId,
-                        "userId" to uid,
-                        "fullName" to safeName,
-                        "specialty" to (specialty?.trim()?.take(80)?.ifBlank { "General Practice" } ?: "General Practice"),
-                        "bio" to "Clinician account awaiting verification.",
-                        "clinicId" to "unassigned",
-                        "clinicName" to "TeleHealth Virtual Practice",
-                        "yearsExperience" to 1L,
-                        "consultationFeeUsd" to 60.0,
-                        "availableSlots" to listOf("2026-12-01T10:00", "2026-12-02T14:00"),
-                        "verified" to false,
-                        "demoData" to false,
-                        "rating" to 0.0,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                    db.collection(Config.COLLECTION_DOCTORS).document(doctorId).set(doctorPayload).await()
-                }
-                Result.success(profile)
+                FirebaseFunctions.getInstance("us-central1")
+                    .getHttpsCallable("registerAccount")
+                    .call(payload)
+                    .await()
             }
+            val saved = docRef.get().await()
+            val profile = saved.toObject(
+                UserProfile::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ) ?: error("Account application was submitted but the profile could not be loaded.")
+            Result.success(profile)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -304,6 +280,7 @@ class Repo(
         val path = Config.COLLECTION_DOCTORS
         emitAll(
             db.collection(path)
+                .whereEqualTo("verified", true)
                 .snapshots()
                 .map { snapshot ->
                     val docs = snapshot.toObjects(
