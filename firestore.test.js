@@ -11,6 +11,7 @@ const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_patient_1";
 const BOB_UID = "bob_patient_2";
 const DR_UID = "dr_veronica_1";
+const DATABASE_ID = "ai-studio-android-teleheal-3f3a7787-b951-4414-8ccd-42c738eec217";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -22,6 +23,7 @@ before(async () => {
   testEnv = await initializeTestEnvironment({
     projectId: PROJECT_ID,
     firestore: {
+      databaseId: DATABASE_ID,
       rules,
       host: emulatorHost,
       port: emulatorPort,
