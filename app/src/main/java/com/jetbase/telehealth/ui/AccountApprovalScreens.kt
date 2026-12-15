@@ -73,7 +73,7 @@ fun AccountPendingScreen(
 
 @Composable
 fun AdminReviewScreen(
-    repository: ApprovalRepository = remember { ApprovalRepository() },
+    repository: ApprovalRepository,
     onSignOut: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
